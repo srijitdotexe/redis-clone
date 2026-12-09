@@ -14,6 +14,9 @@
 #include <algorithm>
 #include <cctype>
 
+#include <unordered_map>
+
+using namespace std;
 enum class ParseResult {
     Incomplete,
     Complete,
@@ -21,8 +24,8 @@ enum class ParseResult {
 };
 
 ParseResult parse_resp_command(
-    const std::string& input,
-    std::vector<std::string>& args,
+    const string& input,
+    vector<string>& args,
     size_t& consumed
 ) {
     args.clear();
@@ -31,7 +34,7 @@ ParseResult parse_resp_command(
     // Step 1: Read the array header
     size_t line_end = input.find("\r\n");
 
-    if (line_end == std::string::npos) {
+    if (line_end == string::npos) {
         return ParseResult::Incomplete;
     }
 
@@ -41,13 +44,13 @@ ParseResult parse_resp_command(
 
     int count = 0;
 
-    auto result = std::from_chars(
+    auto result = from_chars(
         input.data() + 1,
         input.data() + line_end,
         count
     );
 
-    if (result.ec != std::errc{} ||
+    if (result.ec != errc{} ||
         result.ptr != input.data() + line_end ||
         count < 1 || count > 16) {
         return ParseResult::Invalid;
@@ -68,19 +71,19 @@ ParseResult parse_resp_command(
 
         line_end = input.find("\r\n", pos);
 
-        if (line_end == std::string::npos) {
+        if (line_end == string::npos) {
             return ParseResult::Incomplete;
         }
 
         int length = 0;
 
-        result = std::from_chars(
+        result = from_chars(
             input.data() + pos + 1,
             input.data() + line_end,
             length
         );
 
-        if (result.ec != std::errc{} ||
+        if (result.ec != errc{} ||
             result.ptr != input.data() + line_end ||
             length < 0 || length > 4096) {
             return ParseResult::Invalid;
@@ -111,7 +114,7 @@ ParseResult parse_resp_command(
 
 
 
-bool send_all(int client_fd, const std::string& response) {
+bool send_all(int client_fd, const string& response) {
 
     size_t total_sent = 0;
 
@@ -140,11 +143,13 @@ bool send_all(int client_fd, const std::string& response) {
 
 int main() {
 
+    unordered_map<string, string> store;
+
     // 1. Create TCP socket
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
 
     if (server_fd == -1) {
-        std::cerr << "Socket creation failed\n";
+        cerr << "Socket creation failed\n";
         return 1;
     }
 
@@ -163,19 +168,19 @@ int main() {
     if (bind(server_fd,
              reinterpret_cast<sockaddr*>(&server_addr),
              sizeof(server_addr)) == -1) {
-        std::cerr << "Bind failed: " << strerror(errno) << '\n';
+        cerr << "Bind failed: " << strerror(errno) << '\n';
         close(server_fd);
         return 1;
     }
 
     // 5. Listen
     if (listen(server_fd, 10) == -1) {
-        std::cerr << "Listen failed\n";
+        cerr << "Listen failed\n";
         close(server_fd);
         return 1;
     }
 
-    std::cout << "Server listening on port 6379...\n";
+    cout << "Server listening on port 6379...\n";
 
     // 6. Accept clients
     while (true) {
@@ -185,13 +190,13 @@ int main() {
         if (client_fd == -1) {
             if (errno == EINTR) continue;
 
-            std::cerr << "Accept failed\n";
+            cerr << "Accept failed\n";
             continue;
         }
 
-        std::cout << "Client connected!\n";
+        cout << "Client connected!\n";
 
-        std::string pending;
+        string pending;
 
         // 7. Receive data from this client
         char buffer[1024];
@@ -210,7 +215,7 @@ int main() {
                 // Process all complete commands in the buffer
                 while (true) {
 
-                    std::vector<std::string> args;
+                    vector<string> args;
                     size_t consumed = 0;
 
                     ParseResult result =
@@ -231,35 +236,100 @@ int main() {
                     pending.erase(0, consumed);
 
                     // Convert command name to uppercase
-                    std::string command = args[0];
+                    string command = args[0];
 
-                    std::transform(
+                    transform(
                         command.begin(),
                         command.end(),
                         command.begin(),
                         [](unsigned char c) {
-                            return static_cast<char>(std::toupper(c));
+                            return static_cast<char>(toupper(c));
                         }
                     );
 
-                    std::cout << "Command received: " << command << '\n';
+                    cout << "Command received: " << command << '\n';
 
+                    // PING command
                     if (command == "PING" && args.size() == 1) {
 
                         if (!send_all(client_fd, "+PONG\r\n")) {
-                            std::cerr << "Failed to send response\n";
                             protocol_error = true;
                             break;
                         }
 
                     }
-                    else {
 
-                        if (!send_all(client_fd, "-ERR unknown command\r\n")) {
-                            std::cerr << "Failed to send response\n";
+                    // SET key value
+                    else if (command == "SET" && args.size() == 3) {
+
+                        string key = args[1];
+                        string value = args[2];
+
+                        store[key] = value;
+
+                        if (!send_all(client_fd, "+OK\r\n")) {
                             protocol_error = true;
                             break;
                         }
+
+                    }
+
+                    // GET key
+                    else if (command == "GET" && args.size() == 2) {
+
+                        string key = args[1];
+
+                        auto it = store.find(key);
+
+                        if (it != store.end()) {
+
+                            // Return a RESP bulk string
+                            string response =
+                                "$" + to_string(it->second.size()) +
+                                "\r\n" + it->second + "\r\n";
+
+                            if (!send_all(client_fd, response)) {
+                                protocol_error = true;
+                                break;
+                            }
+
+                        }
+                        else {
+
+                            // RESP null bulk string
+                            if (!send_all(client_fd, "$-1\r\n")) {
+                                protocol_error = true;
+                                break;
+                            }
+
+                        }
+
+                    }
+
+                    // DEL key
+                    else if (command == "DEL" && args.size() == 2) {
+
+                        string key = args[1];
+
+                        size_t deleted = store.erase(key);
+
+                        string response = ":" + to_string(deleted) + "\r\n";
+
+                        if (!send_all(client_fd, response)) {
+                            protocol_error = true;
+                            break;
+                        }
+
+                    }
+
+                    // Unknown command or incorrect number of arguments
+                    else {
+
+                        if (!send_all(client_fd, "-ERR unknown command\r\n")) {
+                            protocol_error = true;
+                            break;
+                        }
+
                     }
                 }
 
@@ -269,7 +339,7 @@ int main() {
             }
             else if (bytes_received == 0) {
 
-                std::cout << "Client disconnected.\n";
+                cout << "Client disconnected.\n";
                 break;
 
             }
@@ -279,7 +349,7 @@ int main() {
                     continue;
                 }
 
-                std::cerr << "Receive failed: "
+                cerr << "Receive failed: "
                         << strerror(errno) << '\n';
                 break;
             }
