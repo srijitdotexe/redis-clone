@@ -1,4 +1,5 @@
 #include "resp_parser.h"
+#include "storage.h"
 
 #include <iostream>
 #include <cstring>
@@ -48,7 +49,7 @@ bool send_all(int client_fd, const string& response) {
 
 int main() {
 
-    unordered_map<string, string> store;
+    Storage store;
 
     // 1. Create TCP socket
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -170,7 +171,7 @@ int main() {
                         string key = args[1];
                         string value = args[2];
 
-                        store[key] = value;
+                        store.set(key, value);
 
                         if (!send_all(client_fd, "+OK\r\n")) {
                             protocol_error = true;
@@ -183,21 +184,19 @@ int main() {
                     else if (command == "GET" && args.size() == 2) {
 
                         string key = args[1];
+                        string value;
 
-                        auto it = store.find(key);
-
-                        if (it != store.end()) {
+                        if (store.get(key, value)) {
 
                             // Return a RESP bulk string
                             string response =
-                                "$" + to_string(it->second.size()) +
-                                "\r\n" + it->second + "\r\n";
+                                "$" + to_string(value.size()) +
+                                "\r\n" + value + "\r\n";
 
                             if (!send_all(client_fd, response)) {
                                 protocol_error = true;
                                 break;
                             }
-
                         }
                         else {
 
@@ -206,7 +205,6 @@ int main() {
                                 protocol_error = true;
                                 break;
                             }
-
                         }
 
                     }
@@ -216,9 +214,9 @@ int main() {
 
                         string key = args[1];
 
-                        size_t deleted = store.erase(key);
+                        bool deleted = store.del(key);
 
-                        string response = ":" + to_string(deleted) + "\r\n";
+                        string response = deleted ? ":1\r\n" : ":0\r\n";
 
                         if (!send_all(client_fd, response)) {
                             protocol_error = true;

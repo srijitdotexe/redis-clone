@@ -9,6 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_executable(redis-server
     src/main.cpp
     src/resp_parser.cpp
+    src/storage.cpp
 )
 
 target_include_directories(redis-server PRIVATE
